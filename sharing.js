@@ -297,7 +297,7 @@ class ParachuteSharing {
 
     sync() {
         const nearby = this.connection.nearbyPeers().length;
-        const enabled = nearby > 0 && !this.busy;
+        const enabled = nearby > 0 && !this.busy && !this.connection.reconnecting;
         this.connection.send.disabled = !enabled;
         this.sendFiles.disabled = this.sendLink.disabled = !enabled;
         this.shareFiles.disabled = this.shareLink.disabled = this.parachuteTitle.disabled = this.busy;
@@ -318,30 +318,50 @@ class ParachuteSharing {
         const transport = new window.ParachuteTransfer(channel, {
             onStatus: message => { if (!this.batch) this.status(message); },
             onSendProgress: progress => {
-                const record = this.batch?.records.get(uid);
+                const record = this.batch?.records.get(channel.peer);
                 if (record && ['sending', 'reconnecting'].includes(record.state) && Number.isFinite(progress)) {
                     record.progress = progress;
                     this.batchStatus(this.batch);
                 }
             },
-            onConnectionStatus: interrupted => this.connectionStatus(uid, interrupted),
-            onOffer: offer => this.offer(uid, offer),
+            onConnectionStatus: interrupted => this.connectionStatus(channel.peer, interrupted),
+            onOffer: offer => this.offer(channel.peer, offer),
             onReceiveProgress: progress => {
-                const pending = this.offers.get(uid);
+                const pending = this.offers.get(channel.peer);
                 if (!pending?.loading) return;
                 pending.progress.value = progress;
                 pending.caption.textContent = `Receiving from ${pending.offer.sender} · ${Math.round(progress * 100)}%`;
             },
             onComplete: result => {
-                const pending = this.offers.get(uid);
+                const pending = this.offers.get(channel.peer);
                 if (!pending?.accepted) return;
-                this.clearOffer(uid);
+                this.clearOffer(channel.peer);
                 this.delivered(result);
                 this.animateArrival(result);
             }
         });
         this.transports.set(uid, transport);
         return transport;
+    }
+
+    reconnectPeer(previous, next) {
+        const transport = this.transports.get(previous);
+        if (transport) {
+            this.transports.delete(previous);
+            this.transports.set(next, transport);
+        }
+        const offer = this.offers.get(previous);
+        if (offer) {
+            this.offers.delete(previous);
+            offer.uid = next;
+            offer.delivery.element.dataset.sender = String(next);
+            this.offers.set(next, offer);
+        }
+        const record = this.batch?.records.get(previous);
+        if (record) {
+            this.batch.records.delete(previous);
+            this.batch.records.set(next, record);
+        }
     }
 
     hasActiveTransfer(uid) {
@@ -377,8 +397,8 @@ class ParachuteSharing {
         item.type = type;
         const title = ParachuteSharing.deliveryTitle(offer);
         item.delivery = window.animation.dropParachute(preview, type, {
-            onCatch: () => this.catchOffer(uid, item),
-            onExpire: () => this.expireOffer(uid, item)
+            onCatch: () => this.catchOffer(item.uid, item),
+            onExpire: () => this.expireOffer(item.uid, item)
         });
         const element = item.delivery.element;
         element.dataset.parachuteColor = window.ParachuteTransfer.COLORS.includes(offer.color) ? offer.color : 'coral';
@@ -401,7 +421,7 @@ class ParachuteSharing {
             : `${offer.files.length} file${offer.files.length === 1 ? '' : 's'} · ${ParachuteSharing.size(bytes)}`;
         label.append(name, sender, detail);
         element.append(label);
-        item.timer = setTimeout(() => this.expireOffer(uid, item), window.ParachuteTransfer.OFFER_TIMEOUT_MS);
+        item.timer = setTimeout(() => this.expireOffer(item.uid, item), window.ParachuteTransfer.OFFER_TIMEOUT_MS);
         if (!this.batch) this.status(`${offer.sender} sent a parachute. Put it in your box to receive it; missed offers expire.`);
     }
 
@@ -539,7 +559,7 @@ class ParachuteSharing {
     }
 
     async send(content) {
-        if (this.busy || !this.connection.active) return;
+        if (this.busy || !this.connection.active || this.connection.reconnecting) return;
         const targets = this.connection.nearbyPeers();
         if (!targets.length) return this.status('No nearby devices right now. Try again when someone appears.');
         const sender = window.parachuteProfile?.displayName || 'Someone nearby';

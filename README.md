@@ -66,24 +66,31 @@ Each recipient has an independent transfer. One missed or disconnected recipient
 does not stop the others. Devices discovered after sending do not receive that offer.
 If a room match disappears during an offer or transfer, Parachute keeps that sharing
 connection and checks whether the relay can still reach the recipient. Its row
-is marked "room signal changed"; detector results themselves are not changed.
+is marked "Reconnecting"; detector results themselves are not changed.
 Temporary relay failures retry without throwing away acknowledged chunks. A
-30-second sound-match grace period keeps previously discovered people eligible
-for offers while a group gets ready. Accepted offers and deliveries outlive that
-discovery countdown. Server disconnection still requires a reload; the upstream
-MeshClient has no public socket-reconnect API. New devices must still be discovered.
+30-second grace period keeps previously discovered people visible through
+interruptions. Quiet but reachable pages stay eligible for offers. Server socket
+closures reconnect automatically, retaining the microphone pipeline, cached
+location, Received items, and unfinished transfer progress during recovery.
+New devices must still be discovered.
 **Cancel send** withdraws outstanding outgoing offers. **Stop discovery** reloads the page to release the
-microphone, because the upstream singleton does not expose microphone cleanup or
-reconnection. Save received files before stopping or reloading.
+microphone, because the upstream singleton does not expose microphone cleanup.
+Save received files before intentionally stopping or reloading.
 
 ## Hosted MeshClient
 
-`mesh-loader.js` imports the live `mesh-client.js` from the detector's GitHub
+`mesh-loader.js` fetches the live `mesh-client.js` from the detector's GitHub
 Pages repository when Parachute is opened on `https://21beckem.github.io`.
 The detector's GitHub URL redirects to its custom domain. A small local worker
 bootstrap imports the hosted audio worker so the browser's worker-origin rule
 is satisfied. The real analyzer modules, model JSON, WASM, and microphone
 worklet continue loading from the detector host; none are copied here.
+The loader adds a checked connection-lifecycle hook to replace a closed protocol
+link while reusing the same analyzer and cached location. It resolves module
+imports against the final redirect URL and imports the adapted entry through a
+temporary blob URL. Detection and matching code remain upstream. Changed upstream
+integration anchors fail with an explicit update-needed error rather than silently
+loading a broken adapter.
 GitHub Pages needs no Node server and no `/mesh-runtime/` route. The default hosted
 WebSocket server remains the source of truth. NoSleep uses the upstream demo's CDN.
 
@@ -167,10 +174,33 @@ labels while preserving original download names. Removing an earlier duplicate
 does not renumber the remaining items. Preview and download share one object URL,
 which is released when the entry is removed or the page exits.
 
-People whose sound match disappears remain eligible for new offers for 30 seconds,
-marked "Signal interrupted" in the nearby list. A renewed sound match resets that
-lease; network traffic alone does not extend discovery eligibility. After expiry,
-new offers are blocked, but existing offers and accepted deliveries may finish.
+People whose sound match disappears remain visible for at least 30 seconds,
+marked "Reconnecting" in the nearby list. At the end of that window, a bounded
+relay check retains a known page that is still reachable; a quiet room alone
+does not remove it. A failed check removes an unreachable idle page. Explicit
+departure notices remove closed pages immediately.
+
+Identity messages include a random browser ID saved in local storage. When that
+browser reconnects with a new MeshClient relay ID, the new identity replaces its
+old nearby entry, including during the sound-match grace period. Display names
+are never used to merge devices. Tabs sharing the same local storage represent
+one browser identity. With storage blocked, the ID lasts only for that visit;
+older clients without an ID still work but cannot be merged across reloads.
+Each page also has an in-memory session ID: reconnecting sockets within that
+session remap existing offers and transfers to the new relay ID, retaining buffers.
+Reloaded pages cannot resume unfinished transfers from the old page's memory;
+those transfers are closed and must be sent again.
+
+A full server socket closure shows "Reconnecting" and retries with exponential
+backoff capped at ten seconds, pausing while the browser reports it is offline.
+An independent one-second socket-state check also catches closing or closed
+connections whose upstream disconnect notification is delayed.
+It does not reload or repeat microphone/location permission requests. New sends
+are disabled until the connection is restored. The latest close details are available as
+`window.parachuteConnection.lastDisconnect` and in the browser console, including
+the timestamp, network status, and page visibility. Received items stay available
+through an outage. Transfers can resume within their 30-second recovery deadline;
+longer outages may require sending unfinished files again.
 
 While an offer or transfer is active, idle peers are checked every two seconds
 with a three-second reachability timeout. Successful relay traffic also counts as

@@ -98,7 +98,7 @@ test('a sustained relay failure closes only that peer after its recovery grace p
     assert.match(a.element('transfer-status').textContent, /1 delivered.*1 unavailable/);
 });
 
-test('quiet peers remain eligible for offers for 30 seconds and a renewed match resets the lease', async t => {
+test('quiet but reachable pages remain nearby beyond the sound grace period', async t => {
     const { client, start, match, unmatch } = setup(t);
     const a = client(1), b = client(2);
     await start(a); await start(b); match(a, b); await flush();
@@ -112,24 +112,25 @@ test('quiet peers remain eligible for offers for 30 seconds and a renewed match 
     assert.equal(b.sharing.entries.size, 1);
     match(a, b); await flush(); unmatch(a, b);
     await a.advance(29999); assert.equal(a.c.send.disabled, false);
-    await a.advance(1); assert.equal(a.c.send.disabled, true);
-    assert.deepEqual([...a.c.nearbyPeers()], []);
+    await a.advance(1); assert.equal(a.c.send.disabled, false);
+    assert.deepEqual([...a.c.nearbyPeers()], [2]);
     assert.equal(a.mesh.peers.length, 0, 'the upstream discovery list is untouched');
 });
 
-test('a delivery still finishes after its discovery grace period expires', async t => {
+test('deliveries and later offers still work in a quiet room with no renewed match', async t => {
     const { client, start, match, unmatch } = setup(t);
     const a = client(1), b = client(2);
     await start(a); await start(b); match(a, b); await flush();
     const delivery = a.sharing.send({ files: [new File(['quiet delivery'], 'quiet.txt')] }); await flush();
     unmatch(a, b);
     await a.advance(30000); await b.advance(30000);
-    assert.equal(a.c.nearbyPeers().length, 0);
+    assert.equal(a.c.nearbyPeers().length, 1);
     assert.equal(a.c.channels.get(2).open, true);
     b.catchOffer(1); await delivery;
     assert.equal(b.sharing.entries.size, 1);
-    const refused = a.sharing.send({ url: 'https://example.com/new' }); await refused;
-    assert.equal(b.sharing.offers.size, 0, 'an expired discovery lease cannot authorize a new offer');
+    const next = a.sharing.send({ url: 'https://example.com/new' }); await flush();
+    b.catchOffer(1); await next;
+    assert.equal(b.sharing.entries.size, 2);
 });
 
 test('an explicit departure immediately removes a waiting peer even before any offer', async t => {
@@ -152,4 +153,182 @@ test('server disconnect during startup never enables sharing', async t => {
     assert.equal(await pending, false);
     assert.equal(a.c.send.disabled, true);
     a.c.stopDiscovery(); assert.equal(a.reloads, 1);
+});
+
+test('a returning browser replaces its old relay ID even if upstream still lists both', async t => {
+    const { client, start, match } = setup(t);
+    const storage = new Map();
+    const a = client(1), old = client(2, { storage });
+    await start(a, 'A'); await start(old, 'B'); match(a, old); await flush();
+    const returning = client(3, { storage });
+    assert.equal(returning.c.deviceId, old.c.deviceId);
+    await start(returning, 'B renamed'); match(a, returning); await flush();
+    assert.deepEqual([...a.mesh.peers], [2, 3], 'discovery belongs to MeshClient');
+    assert.deepEqual([...a.c.nearbyPeers()], [3]);
+    assert.equal(a.c.devices.has(2), false);
+    assert.equal(a.c.devices.get(3).name, 'B renamed');
+    a.mesh.emit('peerAdded', { uid: 2 });
+    a.mesh.emit('peerRemoved', { uid: 2 });
+    a.mesh.emit('relayMessage', { from: 2, msg: { type: 'parachute:identity:v1', name: 'B', deviceId: old.c.deviceId } });
+    assert.deepEqual([...a.c.nearbyPeers()], [3], 'late events cannot revive the retired connection');
+    assert.equal(a.c.signalLost.has(2), false);
+    const delivery = a.sharing.send({ url: 'https://example.com/returned' }); await flush();
+    assert.equal(old.sharing.offers.size, 0);
+    returning.catchOffer(1); await delivery;
+    assert.equal(returning.sharing.entries.size, 1);
+});
+
+test('separate browsers with identical names stay separate and legacy identities still work', async t => {
+    const { client, start, match } = setup(t);
+    const a = client(1), b = client(2), c = client(3);
+    await start(a); await start(b, 'Same name'); await start(c, 'Same name');
+    match(a, b); match(a, c); await flush();
+    assert.notEqual(b.c.deviceId, c.c.deviceId);
+    assert.deepEqual([...a.c.nearbyPeers()], [2, 3]);
+    a.c.receiveMessage({ from: 2, msg: { type: 'parachute:identity:v1', name: 'Legacy' } });
+    assert.equal(a.c.devices.get(2).name, 'Legacy');
+    assert.deepEqual([...a.c.nearbyPeers()], [2, 3]);
+});
+
+test('blocked browser storage allows discovery with a fresh visit identity', async t => {
+    const { client, start, match } = setup(t);
+    const storage = { get() { throw Error('blocked'); } };
+    const a = client(1, { storage }), b = client(2);
+    await start(a); await start(b); match(a, b); await flush();
+    assert.equal(b.c.devices.get(1).deviceId, a.c.deviceId);
+});
+
+test('a reload retires unfinished transfers instead of migrating lost page buffers', async t => {
+    const { client, start, match, unmatch } = setup(t);
+    const storage = new Map();
+    const a = client(1), old = client(2, { storage });
+    await start(a); await start(old); match(a, old); await flush();
+    const delivery = a.sharing.send({ url: 'https://example.com/unfinished' }); await flush();
+    unmatch(a, old);
+    const returning = client(3, { storage });
+    await start(returning); match(a, returning); await flush(); await delivery;
+    assert.equal(a.c.channels.has(2), false);
+    assert.equal(a.sharing.transports.has(2), false);
+    assert.equal(a.c.signalLost.has(2), false);
+    assert.equal(returning.sharing.offers.size, 0);
+    assert.deepEqual([...a.c.nearbyPeers()], [3]);
+});
+
+test('a stale failed relay cannot mark newer successful traffic as disconnected', async t => {
+    const { client, start, match } = setup(t);
+    const a = client(1), b = client(2);
+    await start(a); await start(b); match(a, b); await flush();
+    const channel = a.c.channelFor(2);
+    const failed = deferred();
+    const relay = a.mesh.relayMessage.bind(a.mesh);
+    a.mesh.relayMessage = () => failed.promise;
+    const sending = channel.send({ type: 'parachute:transfer-check:v1' });
+    a.mesh.relayMessage = relay;
+    await channel.send({ type: 'parachute:transfer-check:v1' });
+    failed.reject(Error('old request timed out')); await sending;
+    assert.equal(channel.interruptedAt, undefined);
+});
+
+test('a full server disconnect keeps the page and peers while automatically reconnecting', async t => {
+    const { client, start, match, unmatch } = setup(t);
+    const a = client(1), b = client(2);
+    await start(a); await start(b); match(a, b); await flush(); unmatch(a, b);
+    a.mesh.connected = false;
+    a.mesh.emit('disconnected', { code: 1012, reason: 'Service restart', wasClean: true });
+    assert.equal(a.c.active, true);
+    assert.equal(a.c.reconnecting, true);
+    assert.equal(a.c.state.textContent, 'Reconnecting…');
+    assert.equal(a.c.signalLost.size, 1);
+    assert.equal(a.c.lastDisconnect.code, 1012);
+    assert.match(a.element('connection-message').textContent, /code 1012.*Service restart/);
+    assert.equal(a.c.send.disabled, true);
+    await a.advance(1000);
+    assert.equal(a.c.reconnecting, false);
+    assert.equal(a.reloads, 0);
+    assert.equal(a.permissionCalls.audio, 1);
+    assert.equal(a.permissionCalls.location, 1);
+});
+
+test('server recovery remaps a changed relay ID and preserves an unfinished file and Received items', async t => {
+    const { client, start, match } = setup(t);
+    const a = client(1, { reconnectUID: 3 }), b = client(2);
+    await start(a); await start(b); match(a, b); await flush();
+    const size = a.window.ParachuteTransfer.CHUNK_BYTES;
+    const bytes = new Uint8Array(size * 10).fill(73);
+    const relay = a.mesh.relay.bind(a.mesh);
+    let interrupt = true;
+    a.mesh.relay = (to, data, options) => interrupt && options.meta.sequence >= 8
+        ? Promise.reject(Error('network interruption')) : relay(to, data, options);
+    const delivery = a.sharing.send({ files: [new File([bytes], 'resume-after-socket.bin')] }); await flush();
+    b.catchOffer(1); await flush();
+    assert.equal(b.sharing.transports.get(1).incoming.received, size * 8);
+    a.mesh.connected = false; a.mesh.peers = []; a.mesh.emit('disconnected', { code: 1006 });
+    interrupt = false;
+    await a.advance(1000);
+    assert.equal(a.c.reconnecting, false);
+    assert.equal(b.sharing.transports.has(1), false);
+    assert.equal(b.sharing.transports.get(3).incoming.received, size * 8);
+    await a.advance(3000); await delivery;
+    assert.equal(b.sharing.entries.size, 1);
+    const url = [...b.sharing.entries][0].items[0].link.href;
+    assert.deepEqual(new Uint8Array(await (await fetch(url)).arrayBuffer()), bytes);
+    b.mesh.connected = false; b.mesh.emit('disconnected', { code: 1006 }); await b.advance(1000);
+    assert.equal(b.sharing.entries.size, 1, 'socket recovery does not discard received files');
+    assert.equal(a.reloads, 0);
+    assert.equal(a.permissionCalls.audio, 1);
+    assert.equal(a.permissionCalls.location, 1);
+});
+
+test('failed recovery retries with backoff and stopping the page cancels retries', async t => {
+    const { client, start } = setup(t);
+    const a = client(1);
+    await start(a);
+    let attempts = 0;
+    a.mesh.reconnect = async () => { attempts++; throw Error('server down'); };
+    a.mesh.connected = false; a.mesh.emit('disconnected', { code: 1006 });
+    await a.advance(999); assert.equal(attempts, 0);
+    await a.advance(1); assert.equal(attempts, 1);
+    assert.equal(a.c.reconnecting, true);
+    await a.advance(2000); assert.equal(attempts, 2);
+    a.c.destroy(); await a.advance(30000); assert.equal(attempts, 2);
+});
+
+test('an unreachable quiet peer remains for the full grace period before removal', async t => {
+    const { client, start, match, unmatch } = setup(t);
+    const a = client(1), b = client(2);
+    await start(a); await start(b); match(a, b); await flush(); unmatch(a, b);
+    b.mesh.connected = false;
+    await a.advance(29999); assert.deepEqual([...a.c.nearbyPeers()], [2]);
+    await a.advance(1); assert.deepEqual([...a.c.nearbyPeers()], []);
+});
+
+test('offline recovery waits for the network without requesting sensors or reloading', async t => {
+    const { client, start } = setup(t);
+    const a = client(1);
+    await start(a);
+    a.browserAPIs.onLine = false;
+    a.mesh.connected = false; a.mesh.emit('disconnected', { code: 1006 });
+    await a.advance(1000);
+    assert.equal(a.mesh.calls.includes('reconnect'), false);
+    assert.match(a.c.message.textContent, /waiting for your internet/);
+    a.browserAPIs.onLine = true;
+    await a.advance(5000);
+    assert.equal(a.c.reconnecting, false);
+    assert.equal(a.permissionCalls.audio, 1);
+    assert.equal(a.reloads, 0);
+});
+
+test('a closing socket starts recovery even if the upstream disconnect event never arrives', async t => {
+    const { client, start } = setup(t);
+    const a = client(1);
+    await start(a);
+    a.mesh.connectionOpen = false;
+    await a.advance(1000);
+    assert.equal(a.c.reconnecting, true);
+    assert.equal(a.c.state.textContent, 'Reconnecting…');
+    assert.equal(a.c.active, true);
+    a.mesh.connectionOpen = true;
+    await a.advance(1000);
+    assert.equal(a.c.reconnecting, false);
+    assert.equal(a.reloads, 0);
 });

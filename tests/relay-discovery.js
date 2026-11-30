@@ -43,6 +43,7 @@
             get uid() { return real.uid; },
             get peers() { return visible ? [...contacts] : []; },
             get connected() { return real.connected; },
+            get connectionOpen() { return real.connectionOpen; },
             get ready() { return real.ready; },
             on(name, callback) {
                 const listener = (event) => callback(...event.detail);
@@ -57,6 +58,12 @@
                 timer = setInterval(announce, 1000);
                 return result;
             },
+            async reconnect() {
+                const result = await real.reconnect();
+                announce();
+                return result;
+            },
+            interruptForTest() { real.disconnect(); },
             async relay(...args) {
                 const delay = Math.min(3000, Math.max(0, Number(new URLSearchParams(location.search).get('relay-delay')) || 0));
                 if (delay) await new Promise(resolve => setTimeout(resolve, delay));

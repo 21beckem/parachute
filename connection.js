@@ -1,5 +1,6 @@
 // Only MeshClient is imported. Its modules, worker, and model load automatically.
 const IDENTITY = 'parachute:identity:v1';
+const DEVICE_ID_KEY = 'parachute:device-id:v1';
 const WARMUP_MS = 5000;
 const TRANSFER_CHECK = 'parachute:transfer-check:v1';
 const DEPARTURE = 'parachute:leaving:v1';
@@ -10,7 +11,16 @@ const DELIVERY_GRACE_MS = 30000;
 
 class ParachuteConnection {
     constructor() {
+        // Keep a browser identity across reloads without relying on display names.
+        this.deviceId = crypto.randomUUID();
+        try {
+            const saved = window.localStorage.getItem(DEVICE_ID_KEY);
+            if (typeof saved === 'string' && /^[a-f0-9-]{36}$/i.test(saved)) this.deviceId = saved;
+            else window.localStorage.setItem(DEVICE_ID_KEY, this.deviceId);
+        } catch { /* Storage may be blocked; discovery still works for this visit. */ }
         this.devices = new Map();
+        this.sessionId = crypto.randomUUID();
+        this.superseded = new Set();
         this.signalLost = new Map();
         this.departed = new Set();
         this.handshakes = new Map();
@@ -37,10 +47,11 @@ class ParachuteConnection {
                 this.panel.querySelector('summary').focus();
             }
         });
-        // The upstream singleton cannot restart or release its private microphone.
-        // Reloading is the supported way to stop capture and begin a new session.
+        // Socket recovery preserves capture. Intentionally stopping still reloads
+        // because the upstream singleton does not expose microphone cleanup.
         document.getElementById('stop-discovery').addEventListener('click', () => this.stopDiscovery());
         window.addEventListener('pagehide', () => this.destroy());
+        window.addEventListener('online', () => { if (this.reconnecting) this.scheduleReconnect(0); });
         window.addEventListener('pageshow', (event) => {
             if (event.persisted) location.reload();
         });
@@ -70,12 +81,14 @@ class ParachuteConnection {
                 this.startFailure = { stage, error: result?.error || error };
             });
             this.listen('peerAdded', ({ uid }) => {
+                if (this.superseded.has(uid)) return;
                 this.clearSignalLoss(uid);
                 this.departed.delete(uid);
                 if (this.active) this.identify(uid);
                 this.render();
             });
             this.listen('peerRemoved', ({ uid }) => {
+                if (this.superseded.has(uid)) return;
                 this.stopHandshake(uid);
                 this.loseSignal(uid);
                 this.render();
@@ -83,17 +96,35 @@ class ParachuteConnection {
             this.listen('peersUpdated', () => this.render());
             this.listen('relayMessage', (transfer) => this.receiveMessage(transfer));
             this.listen('relay', (transfer) => this.receiveBinary(transfer));
-            this.listen('disconnected', () => {
-                this.active = this.ready = false;
-                this.generation++;
+            this.handleServerDisconnect = (details = {}) => {
+                const code = Number.isInteger(details.code) ? ` (code ${details.code})` : '';
+                const reason = typeof details.reason === 'string' && details.reason.trim()
+                    ? `: ${details.reason.trim().slice(0, 160)}` : '';
+                const message = `Reconnecting… server connection interrupted${code}${reason}. Your page and received files are safe.`;
+                this.lastDisconnect = {
+                    at: new Date().toISOString(), code: details.code, reason: details.reason,
+                    wasClean: details.wasClean, online: navigator.onLine,
+                    visibility: document.visibilityState
+                };
+                console.warn('Parachute server connection closed', this.lastDisconnect);
+                if (this.destroyed) return;
+                if (this.reconnecting) return;
+                if (!this.active) {
+                    this.ready = false;
+                    this.generation++;
+                    this.closeAll(message);
+                    window.dispatchEvent(new CustomEvent('discovery-error', { detail: message }));
+                    return;
+                }
+                this.ready = false;
+                this.reconnecting = true;
                 for (const uid of this.handshakes.keys()) this.stopHandshake(uid);
-                this.devices.clear();
-                this.closeAll('Discovery disconnected. Reload to reconnect.');
-                document.getElementById('retry-discovery').hidden = false;
-                window.dispatchEvent(new CustomEvent('discovery-error', {
-                    detail: 'Discovery disconnected. Reload to reconnect.'
-                }));
-            });
+                for (const uid of this.devices.keys()) this.loseSignal(uid);
+                for (const [uid, channel] of this.channels) this.peerInterrupted(uid, channel, Error('Server connection interrupted.'));
+                this.render(message);
+                this.scheduleReconnect(1000);
+            };
+            this.listen('disconnected', this.handleServerDisconnect);
             await this.withTimeout(this.mesh.init());
             if (!this.initialized || !this.mesh.connected)
                 throw this.initError || Error('The discovery server could not connect.');
@@ -176,6 +207,7 @@ class ParachuteConnection {
             await new Promise((resolve) => setTimeout(resolve, Math.max(0, WARMUP_MS - (Date.now() - permissionsAcceptedAt))));
             if (!current() || !this.mesh.connected) throw Error('Discovery stopped. Reload to reconnect.');
             this.ready = this.active = true;
+            this.monitorServer();
             window.dispatchEvent(new CustomEvent('discovery-warmup-end'));
             for (const uid of this.mesh.peers) this.identify(uid);
             this.render();
@@ -215,6 +247,51 @@ class ParachuteConnection {
         this.handshakes.delete(uid);
     }
 
+    scheduleReconnect(delay) {
+        if (this.destroyed || !this.reconnecting || this.reconnectAttempt) return;
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => this.reconnect(), delay);
+    }
+
+    monitorServer() {
+        clearTimeout(this.serverMonitor);
+        if (this.destroyed || !this.active) return;
+        this.serverMonitor = setTimeout(() => {
+            if (!this.reconnecting && this.mesh.connectionOpen === false)
+                this.handleServerDisconnect({ reason: 'Server socket is no longer open' });
+            this.monitorServer();
+        }, 1000);
+    }
+
+    async reconnect() {
+        if (this.destroyed || !this.reconnecting || this.reconnectAttempt) return;
+        if (navigator.onLine === false) {
+            this.render('Reconnecting… waiting for your internet connection.');
+            this.scheduleReconnect(5000);
+            return;
+        }
+        this.reconnectAttempt = true;
+        try {
+            await this.mesh.reconnect();
+            if (this.destroyed) { this.mesh.disconnect(); return; }
+            if (!this.mesh.connected || this.mesh.ready === false) throw Error('Connection is not ready yet.');
+            this.ready = true;
+            this.reconnecting = false;
+            this.reconnectFailures = 0;
+            for (const uid of this.mesh.peers) this.identify(uid);
+            // Previously identified pages can restore their session immediately,
+            // without waiting for another sound comparison from the server.
+            for (const uid of this.devices.keys()) void this.sendIdentity(uid, true).catch(() => {});
+            this.render();
+        } catch (error) {
+            this.reconnectFailures = (this.reconnectFailures || 0) + 1;
+            if (!this.destroyed) this.render('Reconnecting… retrying automatically. Your received files are still here.');
+        } finally {
+            this.reconnectAttempt = false;
+            if (this.reconnecting) this.scheduleReconnect(Math.min(10000, 1000 * 2 ** Math.min(4, this.reconnectFailures || 0)));
+        }
+    }
+
     clearSignalLoss(uid) {
         clearTimeout(this.signalLost.get(uid)?.timer);
         this.signalLost.delete(uid);
@@ -224,12 +301,22 @@ class ParachuteConnection {
         if (this.signalLost.has(uid) || this.departed.has(uid)) return;
         const loss = { until: Date.now() + NEARBY_GRACE_MS };
         this.signalLost.set(uid, loss);
-        loss.timer = setTimeout(() => {
-            this.signalLost.delete(uid);
-            // Active deliveries outlive the discovery lease.
-            if (!window.parachuteSharing?.hasActiveTransfer(uid)) {
-                this.devices.delete(uid);
-                this.closePeer(uid);
+        loss.timer = setTimeout(async () => {
+            loss.checking = true;
+            try {
+                if (!this.ready) throw Error('Server connection interrupted.');
+                await this.withTimeout(this.mesh.relayMessage(uid, { type: TRANSFER_CHECK }, { timeout: CHECK_TIMEOUT_MS }), CHECK_TIMEOUT_MS);
+                if (this.signalLost.get(uid) !== loss) return;
+                this.clearSignalLoss(uid);
+                // A quiet room can lose its sound match while both pages remain open.
+                this.loseSignal(uid);
+            } catch {
+                if (this.signalLost.get(uid) !== loss) return;
+                this.signalLost.delete(uid);
+                if (!window.parachuteSharing?.hasActiveTransfer(uid)) {
+                    this.devices.delete(uid);
+                    this.closePeer(uid);
+                }
             }
             this.render();
         }, NEARBY_GRACE_MS);
@@ -238,25 +325,29 @@ class ParachuteConnection {
     nearbyPeers() {
         if (!this.active) return [];
         return [...new Set([...this.mesh.peers, ...[...this.signalLost]
-            .filter(([, loss]) => loss.until > Date.now()).map(([uid]) => uid)])]
-            .filter(uid => !this.departed.has(uid));
+            .filter(([, loss]) => loss.checking || loss.until >= Date.now()).map(([uid]) => uid)])]
+            .filter(uid => !this.departed.has(uid) && !this.superseded.has(uid));
     }
 
     peerActivity(uid) {
         const channel = this.channels.get(uid);
         if (!channel) return;
         channel.lastActivity = Date.now();
+        channel.activityVersion++;
         if (channel.interruptedAt !== undefined) {
             delete channel.interruptedAt;
             window.parachuteSharing?.connectionStatus(uid, false);
+            this.render();
         }
     }
 
     peerInterrupted(uid, channel, error) {
         if (this.channels.get(uid) !== channel) return;
+        const wasInterrupted = channel.interruptedAt !== undefined;
         channel.interruptedAt ??= Date.now();
         console.warn('Parachute relay interrupted', { peer: uid, reason: error?.message });
         window.parachuteSharing?.connectionStatus(uid, true);
+        if (!wasInterrupted) this.render();
         if (Date.now() - channel.interruptedAt >= DELIVERY_GRACE_MS)
             this.closePeer(uid, 'That device was unreachable for 30 seconds. Its unfinished transfer was removed.');
     }
@@ -264,13 +355,15 @@ class ParachuteConnection {
     sendIdentity(uid, requestIdentity) {
         return this.mesh.relayMessage(uid, {
             type: IDENTITY,
+            deviceId: this.deviceId,
+            sessionId: this.sessionId,
             name: window.parachuteProfile.displayName,
             requestIdentity
         });
     }
 
     identify(uid) {
-        if (!this.active || this.devices.has(uid) || this.handshakes.has(uid)) return;
+        if (!this.active || !this.ready || this.devices.has(uid) || this.handshakes.has(uid)) return;
         const state = { attempts: 0, timer: null };
         this.handshakes.set(uid, state);
         const attempt = async () => {
@@ -286,6 +379,7 @@ class ParachuteConnection {
 
     receiveMessage({ from, msg }) {
         if (!Number.isInteger(from) || !msg) return;
+        if (this.superseded.has(from)) return;
         if (msg.type === DEPARTURE) {
             this.clearSignalLoss(from);
             this.departed.add(from);
@@ -295,10 +389,30 @@ class ParachuteConnection {
         }
         if (msg.type === TRANSFER_CHECK) { this.peerActivity(from); return; }
         if (msg.type === IDENTITY) {
-            if (!this.nearbyPeers().includes(from)) return;
             if (typeof msg.name !== 'string' || !msg.name.trim()) return;
-            if (!this.devices.has(from) && this.devices.size >= 100) return;
-            this.devices.set(from, { name: msg.name.trim().slice(0, 40) });
+            const deviceId = typeof msg.deviceId === 'string' && /^[a-f0-9-]{36}$/i.test(msg.deviceId)
+                ? msg.deviceId : null;
+            const continuing = deviceId && typeof msg.sessionId === 'string' && [...this.devices.values()]
+                .some(device => device.deviceId === deviceId && device.sessionId === msg.sessionId);
+            if (!this.nearbyPeers().includes(from) && !continuing) return;
+            if (!this.devices.has(from) && this.devices.size >= 100 && !continuing) return;
+            if (deviceId) {
+                for (const [uid, device] of this.devices) {
+                    if (uid === from || device.deviceId !== deviceId) continue;
+                    // A reloaded page has lost its transfer buffers. Retire its old
+                    // transport rather than routing unfinished packets to the new page.
+                    this.superseded.add(uid);
+                    this.stopHandshake(uid);
+                    this.clearSignalLoss(uid);
+                    this.devices.delete(uid);
+                    if (typeof msg.sessionId === 'string' && device.sessionId === msg.sessionId)
+                        this.remapPeer(uid, from);
+                    else this.closePeer(uid, 'That device reloaded. Send any unfinished files again.');
+                }
+            }
+            this.devices.set(from, { name: msg.name.trim().slice(0, 40), deviceId, sessionId: msg.sessionId });
+            if (!this.mesh.peers.includes(from)) this.loseSignal(from);
+            this.peerActivity(from);
             this.stopHandshake(from);
             if (this.active && msg.requestIdentity === true)
                 void this.sendIdentity(from, false).catch(() => {});
@@ -306,6 +420,7 @@ class ParachuteConnection {
             return;
         }
         if (!this.active || msg.version !== 2) return;
+        if (!this.devices.has(from)) return; // Identify the session before routing retried packets.
         const sharing = window.parachuteSharing;
         const existing = sharing?.transports.get(from);
         const repeatedOffer = existing?.incoming?.id === msg.id;
@@ -331,25 +446,41 @@ class ParachuteConnection {
         if (existing?.open) return existing;
         if (!this.active || !this.mesh.connected || !this.nearbyPeers().includes(uid)) return null;
         // Transfer windows bound concurrency; MeshClient handles each relay ID.
-        const channel = { open: true, peer: uid, lastActivity: Date.now() };
+        const channel = { open: true, peer: uid, lastActivity: Date.now(), activityVersion: 0 };
         channel.send = packet => {
             if (!channel.open) throw Error('The device disconnected.');
-            this.monitorPeer(uid, channel);
+            const peer = channel.peer;
+            this.monitorPeer(peer, channel);
+            const activityVersion = channel.activityVersion;
             const delivery = (async () => {
                 if (!channel.open) return;
+                if (!this.ready) throw Error('Reconnecting to the server.');
                 if (packet.type === 'chunk') {
                     const { bytes, ...meta } = packet;
-                    await this.mesh.relay(uid, bytes, { meta, timeout: CHECK_TIMEOUT_MS });
-                } else await this.mesh.relayMessage(uid, packet, { timeout: CHECK_TIMEOUT_MS });
-                this.peerActivity(uid);
+                    await this.mesh.relay(peer, bytes, { meta, timeout: CHECK_TIMEOUT_MS });
+                } else await this.mesh.relayMessage(peer, packet, { timeout: CHECK_TIMEOUT_MS });
+                if (peer === channel.peer) this.peerActivity(peer);
             })().catch(error => {
-                this.peerInterrupted(uid, channel, error);
+                if (peer === channel.peer && channel.activityVersion === activityVersion) this.peerInterrupted(peer, channel, error);
             });
             return delivery;
         };
         this.channels.set(uid, channel);
         this.monitorPeer(uid, channel);
         return channel;
+    }
+
+    remapPeer(previous, next) {
+        const channel = this.channels.get(previous);
+        if (channel) {
+            clearTimeout(channel.monitor);
+            channel.monitor = null;
+            channel.peer = next;
+            this.channels.delete(previous);
+            this.channels.set(next, channel);
+            this.monitorPeer(next, channel);
+        }
+        window.parachuteSharing?.reconnectPeer(previous, next);
     }
 
     monitorPeer(uid, channel) {
@@ -366,6 +497,7 @@ class ParachuteConnection {
         if (channel.checking || !channel.open) return;
         if (channel.interruptedAt === undefined && Date.now() - channel.lastActivity < CHECK_INTERVAL_MS) return;
         channel.checking = true;
+        const activityVersion = channel.activityVersion;
         let timer;
         try {
             await Promise.race([
@@ -377,7 +509,7 @@ class ParachuteConnection {
             this.peerActivity(uid);
         } catch (error) {
             // A timed-out probe must not override file traffic that just succeeded.
-            if (Date.now() - channel.lastActivity >= CHECK_INTERVAL_MS)
+            if (channel.activityVersion === activityVersion && Date.now() - channel.lastActivity >= CHECK_INTERVAL_MS)
                 this.peerInterrupted(uid, channel, error);
         } finally {
             clearTimeout(timer);
@@ -408,9 +540,10 @@ class ParachuteConnection {
         const ids = [...nearby];
         for (const uid of this.channels.keys())
             if (!ids.includes(uid) && window.parachuteSharing?.hasActiveTransfer(uid)) ids.push(uid);
-        this.state.textContent = this.active ? `Nearby devices (${nearby.length})` : 'Not connected';
-        this.panel.dataset.state = this.active ? 'ready' : 'offline';
-        this.message.textContent = message || (this.active
+        this.state.textContent = this.reconnecting ? 'Reconnecting…' : this.active ? `Nearby devices (${nearby.length})` : 'Not connected';
+        this.panel.dataset.state = this.reconnecting ? 'reconnecting' : this.active ? 'ready' : 'offline';
+        this.message.textContent = message || (this.reconnecting
+            ? 'Reconnecting automatically… keeping your page and received files.' : this.active
             ? 'Drop parachute sends an offer to everyone currently nearby. Each person catches their own.'
             : 'Click Connect to start nearby discovery.');
         this.list.replaceChildren();
@@ -421,9 +554,9 @@ class ParachuteConnection {
         for (const uid of ids) {
             const item = document.createElement('li');
             const label = document.createElement('span');
-            const signalChanged = !this.mesh.peers.includes(uid);
+            const signalChanged = this.reconnecting || this.channels.get(uid)?.interruptedAt !== undefined || !this.mesh.peers.includes(uid);
             label.textContent = `${this.devices.get(uid)?.name || 'Identifying device…'}${signalChanged
-                ? nearby.includes(uid) ? ' · Signal interrupted (30-second grace period)' : ' · Sharing (room signal changed)' : ''}`;
+                ? nearby.includes(uid) ? ' · Reconnecting… (Signal interrupted)' : ' · Reconnecting… keeping transfer progress' : ''}`;
             item.append(label);
             this.list.append(item);
         }
@@ -435,6 +568,9 @@ class ParachuteConnection {
     destroy() {
         if (this.destroyed) return this.shutdown;
         this.destroyed = true;
+        clearTimeout(this.reconnectTimer);
+        clearTimeout(this.serverMonitor);
+        this.reconnecting = false;
         const mesh = this.mesh;
         // Best effort on a normal exit. Abrupt tab/network loss is covered by
         // bounded reachability checks while any offer or transfer is active.

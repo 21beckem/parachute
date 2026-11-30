@@ -9,7 +9,7 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a, b)
 
 function setup(t) {
     const clients = new Map();
-    function client(uid, { audio, geo, beginResult, loadFailure, arrival } = {}) {
+    function client(uid, { audio, geo, beginResult, loadFailure, arrival, storage = new Map(), reconnectResult, reconnectUID } = {}) {
         const events = [], nodes = new Map(), timers = new Map(), deliveries = new Set();
         const permissionCalls = { audio: 0, location: 0, locationOptions: null };
         const receipts = [];
@@ -41,6 +41,18 @@ function setup(t) {
             on(name, callback) { emitter.on(name, callback); return () => emitter.off(name, callback); },
             emit: (...args) => emitter.emit(...args),
             async init() { this.connected = true; this.emit('initialized'); },
+            async reconnect() {
+                this.calls.push('reconnect');
+                if (reconnectResult) await reconnectResult.promise;
+                if (reconnectUID) {
+                    clients.delete(uid);
+                    uid = reconnectUID;
+                    this.uid = uid;
+                    clients.set(uid, result);
+                }
+                this.connected = this.ready = true;
+                return { success: true };
+            },
             async begin() {
                 this.calls.push('begin');
                 const results = await Promise.allSettled([
@@ -75,6 +87,7 @@ function setup(t) {
             disconnect() { this.connected = false; }
         };
         const window = {
+            localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
             isSecureContext: true,
             matchMedia: () => ({ matches: false }),
             addEventListener() {},
