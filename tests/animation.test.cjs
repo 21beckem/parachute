@@ -525,11 +525,12 @@ test('thrown rotated deliveries bounce off both walls without leaving the viewpo
 });
 
 test('connection preparation and launch work independently without a file', async () => {
-    const { api, manager } = setup();
+    const { api, manager, timers } = setup();
     assert.equal(api.startConnecting(), true);
     assert.equal(api.startConnecting(), false);
     assert.ok(manager.rocketPad.classes.has('is-connecting'));
     let finish;
+    const animate = manager.rocket.animate;
     manager.rocket.animate = () => ({
         finished: new Promise((resolve) => {
             finish = resolve;
@@ -543,6 +544,11 @@ test('connection preparation and launch work independently without a file', asyn
     assert.equal(api.startConnecting(), false);
     assert.equal(await api.launchRocket(), false);
     finish();
+    manager.rocket.animate = animate;
+    await new Promise(setImmediate);
+    assert.equal(manager.rocket.style.visibility, 'hidden', 'departed rocket cannot flash back onto the pad');
+    assert.equal(manager.launching, true, 'another launch waits until the claw is finished');
+    for (const [id, timer] of timers) if (timer.delay === 1200) { timers.delete(id); timer(); }
     assert.equal(await flight, true);
     assert.equal(manager.launching, false);
     assert.equal(manager.deliveries.size, 0);
@@ -572,8 +578,9 @@ test('each payload symbol exists and the template references swappable artwork',
 test('launch exhaust outlives the rocket, grows organically, and cleans up after fading', async () => {
     let fade;
     const smokeGate = { promise: new Promise(resolve => { fade = resolve; }) };
-    const { api, manager, body } = setup({ smokeGate });
+    const { api, manager, body, timers } = setup({ smokeGate });
     let finish;
+    const animate = manager.rocket.animate;
     manager.rocket.animate = () => ({ finished: new Promise(resolve => { finish = resolve; }), cancel() {} });
     const flight = api.launchRocket();
     const layer = body.appended[0];
@@ -587,7 +594,10 @@ test('launch exhaust outlives the rocket, grows organically, and cleans up after
     }
     assert.equal(await api.launchRocket(), false);
     assert.equal(body.appended.length, 1);
-    finish(); await flight;
+    finish(); manager.rocket.animate = animate;
+    await new Promise(setImmediate);
+    for (const [id, timer] of timers) if (timer.delay === 1200) { timers.delete(id); timer(); }
+    await flight;
     assert.notEqual(layer.removed, true, 'rocket completion does not cut off the smoke');
     fade();
     await new Promise(setImmediate);

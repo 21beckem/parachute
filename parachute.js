@@ -283,14 +283,102 @@ class Animation {
                 }
             );
             await flight.finished;
+            if (!this.reducedMotion.matches) {
+                // Keep the departed rocket hidden while its launch transform resets.
+                this.rocket.style.visibility = 'hidden';
+                flight.cancel();
+                this.rocket.classList.remove('is-launching');
+                await new Promise(resolve => setTimeout(resolve, 1200));
+                await this.returnRocket();
+            }
             completed = true;
         } finally {
             flight?.cancel();
+            this.rocket.style.visibility = '';
             if (!completed) clearSmoke?.();
             this.rocket.classList.remove('is-launching');
             this.launching = false;
         }
         return true;
+    }
+
+    static async returnRocket() {
+        const claw = document.createElement('div');
+        claw.className = 'rocket-return-claw';
+        claw.setAttribute('aria-hidden', 'true');
+        claw.innerHTML = `<svg viewBox="0 0 120 360" fill="none" aria-hidden="true">
+            <g stroke="#293d52" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <g class="rocket-return-support">
+                    <path d="M-330-18H47Q72-18 72 6V12H48V8Q48 4 43 4H-330Z" fill="#799eb6"/>
+                    <path d="M-330-12H43Q65-12 65 5" stroke="#d9eff5" stroke-width="3.5"/>
+                    <rect x="-62" y="-23" width="31" height="33" rx="9" fill="#acd4e5"/>
+                    <path d="M-55-16V2M-47-16V2" stroke="#9ec8dc" stroke-width="3"/>
+                    <circle cx="60" cy="3" r="10" fill="#31546d"/>
+                    <circle cx="60" cy="3" r="4" fill="#f1ce7b" stroke-width="1.5"/>
+                </g>
+                <rect x="55" y="-16" width="10" height="43" rx="5" fill="#9ec8dc"/>
+                <rect x="43" y="11" width="34" height="19" rx="8" fill="#799eb6"/>
+                <g class="rocket-claw-finger rocket-claw-left">
+                    <path d="M29 51C8 64-7 81 0 103C3 116 14 132 24 143Q32 152 39 144Q44 137 36 130C28 121 20 108 18 99C14 87 26 74 40 66Q48 60 41 53Q36 47 29 51Z" fill="#acd4e5"/>
+                    <path d="M28 59Q2 78 7 98Q10 115 24 132" stroke="#d9eff5" stroke-width="3.5"/>
+                    <path d="M29 132 35 140" stroke="#31546d" stroke-width="7"/>
+                </g>
+                <g class="rocket-claw-finger rocket-claw-right">
+                    <g transform="translate(120 0) scale(-1 1)">
+                        <path d="M29 51C8 64-7 81 0 103C3 116 14 132 24 143Q32 152 39 144Q44 137 36 130C28 121 20 108 18 99C14 87 26 74 40 66Q48 60 41 53Q36 47 29 51Z" fill="#acd4e5"/>
+                        <path d="M28 59Q2 78 7 98Q10 115 24 132" stroke="#d9eff5" stroke-width="3.5"/>
+                        <path d="M29 132 35 140" stroke="#31546d" stroke-width="7"/>
+                    </g>
+                </g>
+                <rect x="18" y="23" width="84" height="40" rx="16" fill="#acd4e5"/>
+                <path d="M30 29H86" stroke="#d9eff5" stroke-width="3.5"/>
+                <rect x="43" y="36" width="34" height="14" rx="7" fill="#31546d"/>
+                <circle cx="60" cy="43" r="3.5" fill="#f1ce7b" stroke="none"/>
+                <circle cx="31" cy="54" r="6" fill="#799eb6"/>
+                <circle cx="89" cy="54" r="6" fill="#799eb6"/>
+            </g>
+        </svg>`;
+        this.rocketPad.append(claw);
+        const rect = this.rocket.getBoundingClientRect();
+        const away = -(rect.left + (rect.width || this.rocket.offsetWidth) + 160);
+        const carried = [
+            { transform: `translate(${away}px, -25px) rotate(0deg)`, offset: 0 },
+            { transform: 'translate(0, -25px) rotate(0deg)', offset: .72 },
+            { transform: 'translate(0, 0) rotate(0deg)', offset: 1 }
+        ];
+        const motions = [];
+        const move = (element, frames, options) => {
+            const motion = element.animate(frames, { fill: 'forwards', ...options });
+            motions.push(motion);
+            return motion;
+        };
+        try {
+            this.announce('A robot claw is bringing the rocket back.');
+            this.rocket.style.visibility = '';
+            const rocket = move(this.rocket, carried, { duration: 1500, easing: 'ease-in-out' });
+            const hand = move(claw, carried, { duration: 1500, easing: 'ease-in-out' });
+            // Keep the horizontal support level while the short wrist lowers.
+            move(claw.querySelector('.rocket-return-support'), [
+                { transform: 'translateY(0)', offset: 0 },
+                { transform: 'translateY(0)', offset: .72 },
+                { transform: 'translateY(-25px)', offset: 1 }
+            ], { duration: 1500, easing: 'ease-in-out' });
+            await Promise.all([rocket.finished, hand.finished]);
+            rocket.cancel();
+            const fingers = [claw.querySelector('.rocket-claw-left'), claw.querySelector('.rocket-claw-right')];
+            await Promise.all(fingers.map((finger, index) => move(finger,
+                [{ transform: 'rotate(0deg)' }, { transform: `rotate(${index ? -26 : 26}deg)` }],
+                { duration: 220, easing: 'ease-out' }).finished));
+            await move(claw, [
+                { transform: 'translate(0, 0)', offset: 0 },
+                { transform: 'translate(0, -75px)', offset: .45 },
+                { transform: `translate(${away}px, -75px)`, offset: 1 }
+            ], { duration: 1100, easing: 'ease-in-out' }).finished;
+            this.announce('Rocket back on the launch pad.');
+        } finally {
+            for (const motion of motions) motion.cancel();
+            claw.remove();
+        }
     }
 }
 

@@ -923,6 +923,23 @@ a:focus-visible {
     height: 100%;
     overflow: visible;
 }
+.rocket-return-claw {
+    position: absolute;
+    inset: 0;
+    z-index: 7;
+    pointer-events: none;
+    transform-origin: 50% 80%;
+}
+.rocket-return-claw > svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+.rocket-claw-left { transform-origin: 31px 54px; }
+.rocket-claw-right { transform-origin: 89px 54px; }
 .rocket-flame {
     opacity: 0;
     transform-origin: 60px 310px;
