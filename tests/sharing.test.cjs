@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setup, deferred, flush } = require('./helpers/mesh-app.cjs');

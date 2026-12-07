@@ -1,4 +1,6 @@
+// This file contains AI-generated code.
 // Adapt connection lifecycle only; audio, matching, protocol and server remain upstream.
+// Patch checked upstream anchors so an unexpected module change fails visibly.
 window.adaptParachuteMeshSource = function (source, baseUrl) {
     const edits = [
         ['const link = new ProtocolClient(WebSocketServerUri);', 'let link = new ProtocolClient(WebSocketServerUri);'],

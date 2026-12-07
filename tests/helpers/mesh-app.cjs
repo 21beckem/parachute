@@ -1,3 +1,5 @@
+// This file contains AI-generated code.
+// Builds a simulated browser and mesh so controller tests can run without sensors.
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');

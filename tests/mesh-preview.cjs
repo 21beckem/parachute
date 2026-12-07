@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // UI-only fixture: synthetic permissions and a BroadcastChannel mesh.
 // No microphone, location, detection server, or user files are accessed.
 // Run with node tests/mesh-preview.cjs, then open localhost:3001 in two tabs.

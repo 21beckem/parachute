@@ -1,3 +1,5 @@
+// This file contains AI-generated code.
+// Connects the sharing dialogs and retained downloads to one transfer per peer.
 class ParachuteSharing {
     constructor(connection) {
         this.connection = connection;
@@ -558,6 +560,7 @@ class ParachuteSharing {
         }
     }
 
+    // Snapshot the current recipients so later discoveries do not join this offer.
     async send(content) {
         if (this.busy || !this.connection.active || this.connection.reconnecting) return;
         const targets = this.connection.nearbyPeers();

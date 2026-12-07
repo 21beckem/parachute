@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // TEST ONLY. Replace discovery notices, never the hosted relay implementation.
 // This script is served only by tests/relay-preview.cjs.
 (() => {

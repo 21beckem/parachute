@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Tower preparation and camera travel, timed from sensor acceptance.
 class ParachuteWelcomeFlight {
     constructor() {

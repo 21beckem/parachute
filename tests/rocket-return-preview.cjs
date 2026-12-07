@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Local-only animation playground: no detector, permissions, or sharing service.
 const { readFileSync } = require('node:fs');
 const path = require('node:path');

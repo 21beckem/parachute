@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Exercise the REAL hosted MeshClient/WASM/audio pipeline using synthetic
 // audio and location. No real microphone or device location is accessed.
 // This sends generated audio features and coordinates 0,0 to the default server.

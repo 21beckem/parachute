@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Live relay regression: synthetic sensors and controlled sound matches.
 // Run manually with Playwright available: node tests/relay-browser.cjs
 const assert = require('node:assert/strict');

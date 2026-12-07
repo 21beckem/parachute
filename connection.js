@@ -1,4 +1,5 @@
-// Only MeshClient is imported. Its modules, worker, and model load automatically.
+// This file contains AI-generated code.
+// MeshClient is loaded through mesh-loader.js; this controller owns peer state and relays.
 const IDENTITY = 'parachute:identity:v1';
 const DEVICE_ID_KEY = 'parachute:device-id:v1';
 const WARMUP_MS = 5000;
@@ -263,6 +264,7 @@ class ParachuteConnection {
         }, 1000);
     }
 
+    // Restore only the server socket; the upstream analyzer and local transfers stay in memory.
     async reconnect() {
         if (this.destroyed || !this.reconnecting || this.reconnectAttempt) return;
         if (navigator.onLine === false) {
@@ -322,6 +324,7 @@ class ParachuteConnection {
         }, NEARBY_GRACE_MS);
     }
 
+    // Keep briefly unmatched but reachable peers eligible, excluding known departures.
     nearbyPeers() {
         if (!this.active) return [];
         return [...new Set([...this.mesh.peers, ...[...this.signalLost]
@@ -470,6 +473,7 @@ class ParachuteConnection {
         return channel;
     }
 
+    // A returning browser gets a new relay ID but keeps its in-memory transfer channel.
     remapPeer(previous, next) {
         const channel = this.channels.get(previous);
         if (channel) {

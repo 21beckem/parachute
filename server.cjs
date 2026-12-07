@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Website assets and a live, same-origin bridge to the hosted MeshClient assets.
 const http = require('node:http');
 const { readFile } = require('node:fs/promises');
@@ -30,6 +31,7 @@ const meshOrigin = 'https://21beckem.github.io/same-room-detector/';
 const meshEntry = 'durable-object-server/mesh/mesh-client.js';
 const meshPaths = /^(?:durable-object-server\/(?:mesh|src\/protocol)\/[^/]+\.js|exports\/compare\/[^/]+\.js|model_output\/model\.json|web-calibration\/wasm_parity\/wasm\/same_room\.wasm)$/;
 
+// Serve only listed local assets and approved MeshClient resources from the host.
 function createParachuteServer({ fetchMesh = fetch } = {}) {
     const cache = new Map();
     const server = http.createServer(async (req, res) => {

@@ -1,3 +1,4 @@
+/* This file contains AI-generated code. */
 /* Shared entry points; every drop owns its motion, events, and cleanup. */
 class Animation {
     static deliveries = new Set();
@@ -302,6 +303,7 @@ class Animation {
         return true;
     }
 
+    // Return the visual rocket with a temporary claw, then remove every effect.
     static async returnRocket() {
         const claw = document.createElement('div');
         claw.className = 'rocket-return-claw';

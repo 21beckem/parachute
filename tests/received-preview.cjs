@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Received-card fixture only. No sensors, discovery service, or real transfers.
 // Run node tests/received-preview.cjs, then open http://localhost:3004.
 const { readFileSync } = require('node:fs');

@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Real hosted MeshClient and relay; synthetic sensors and controlled room matches.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');

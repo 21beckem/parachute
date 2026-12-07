@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');

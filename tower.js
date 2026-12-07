@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // Decorative SVG crew: one shared clock, separate routines and preparation cues.
 (() => {
     const host = document.createElement('div');

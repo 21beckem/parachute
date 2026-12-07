@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // The welcome screen is a higher view of the same sky, not a second page.
 (() => {
     const body = document.body;

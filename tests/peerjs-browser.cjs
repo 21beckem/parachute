@@ -1,3 +1,5 @@
+// This file contains AI-generated code.
+// Historical browser test for the PeerJS version of the main page.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { createParachuteServer } = require('../server.cjs');

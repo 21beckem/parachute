@@ -1,3 +1,4 @@
+// This file contains AI-generated code.
 // File protocol over the selected MeshClient relay adapter.
 // A bounded window keeps the relay busy; acknowledged chunks survive retries.
 class ParachuteTransfer {
@@ -92,6 +93,7 @@ class ParachuteTransfer {
         return this.channel.send({ version: 2, type, id, ...fields });
     }
 
+    // Match replies by type and sequence while retrying within one fixed deadline.
     request(state, type, fields, expected, sequence, timeout = ParachuteTransfer.DELIVERY_GRACE_MS) {
         return new Promise((resolve, reject) => {
             const key = `${expected}:${sequence}`;
