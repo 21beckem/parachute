@@ -1,3 +1,4 @@
+/* This file contains AI-generated code. */
 /* The About page uses the shared scene and branding with a scrolling content layout. */
 html {
     height: auto;
@@ -157,11 +158,28 @@ html {
 }
 
 .team-list li {
-    padding: 13px 16px;
     border: 2px solid #293d5233;
     border-radius: 12px;
     background: #fffdf7;
     font-weight: bold;
+}
+
+.team-list a {
+    display: block;
+    padding: 13px 16px;
+    border-radius: 10px;
+    text-decoration: none;
+    text-underline-offset: 3px;
+}
+
+.team-list a:hover {
+    background: #ffe9cf;
+}
+
+.team-list a:focus-visible {
+    outline: 3px solid #356294;
+    outline-offset: -3px;
+    background: #ffe9cf;
 }
 
 @media (max-width: 640px) {
