@@ -50,10 +50,8 @@ window.adaptParachuteMeshSource = function (source, baseUrl) {
 
 // Load the live MeshClient. Its GitHub URL can redirect to a custom host.
 window.loadParachuteMesh = async function () {
-    const hostedClient = 'https://21beckem.github.io/same-room-detector/durable-object-server/mesh/mesh-client.js';
-    const hosted = location.hostname.endsWith('github.io') || location.origin === new URL(hostedClient).origin;
-    const entryUrl = hosted ? hostedClient
-        : new URL('./mesh-runtime/durable-object-server/mesh/mesh-client.js', document.baseURI).href;
+    const hostedClient = 'https://field.beckersuite.com/durable-object-server/mesh/mesh-client.js';
+    const entryUrl = hostedClient;
     const response = await fetch(entryUrl, { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw Error(`MeshClient returned ${response.status}.`);
     const source = window.adaptParachuteMeshSource(await response.text(), response.url || entryUrl);
