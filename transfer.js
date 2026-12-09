@@ -3,8 +3,8 @@
 // A bounded window keeps the relay busy; acknowledged chunks survive retries.
 class ParachuteTransfer {
     static COLORS = Object.freeze(['coral', 'sky', 'sage', 'gold', 'lavender', 'rose']);
-    static MAX_BYTES = 100 * 1024 * 1024;
-    static CHUNK_BYTES = 64 * 1024;
+    static MAX_BYTES = 1000 * 1024 * 1024;
+    static CHUNK_BYTES = 512 * 1024;
     static MAX_FILES = 20;
     static OFFER_TIMEOUT_MS = 60000;
     static WINDOW_CHUNKS = 8;
