@@ -553,7 +553,7 @@ class ParachuteConnection {
         this.list.replaceChildren();
         this.empty.hidden = ids.length > 0;
         this.empty.textContent = this.active
-            ? 'No devices found yet. Open Parachute on another device and click Connect.'
+            ? 'No devices found yet. Open parachutefiles.com on another device and click Connect.'
             : 'Nearby devices will appear after you connect.';
         for (const uid of ids) {
             const item = document.createElement('li');

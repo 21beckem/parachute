@@ -239,6 +239,16 @@ a {
 }
 
 /* Header and branding */
+/* Let deliveries under the header receive grabs; keep nearby controls usable. */
+body:not(.about-page).has-entered .site-header {
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+body:not(.about-page).has-entered .connection-panel {
+    pointer-events: auto;
+}
+
 .site-header {
     position: relative;
     z-index: 5;
